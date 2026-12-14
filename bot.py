@@ -793,7 +793,7 @@ def analiz(lig, ev_ad, dep_ad):
         f"• ⚔️ Forvet: {dep_hat['for_txt']}\n"
         f"━━━━━━━━━━━━━━━━━━\n🧠 <b>BOT YORUMU:</b>\n{yrm}"
     )
-         def menu():
+    def menu():
     rows = [[InlineKeyboardButton(f"📅 Yaklaşan Avrupa & Lig Maçları ({len(FIKSTUR)})", callback_data="FIK|0")]]
     tmp = []
     for kod, info in LIGLER.items():
