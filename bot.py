@@ -876,4 +876,103 @@ async def ayar_cmd(u: Update, c: ContextTypes.DEFAULT_TYPE):
     if kayit.get("hucum") or kayit.get("savunma"):
         ozet.append(f"🚑 Eksik Etkisi: Hücum <code>{kayit.get('hucum', 0)*100:+.0f}%</code> | Savunma <code>{kayit.get('savunma', 0)*100:+.0f}%</code>")
     if "hoca_tarih" in kayit:
-        ozet.append(f"👔 Yeni Hoca Tarihi: <code>{ka
+                ozet.append(f"👔 Yeni Hoca Tarihi: <code>{kayit['hoca_tarih']}</code>")
+    if "motivasyon" in kayit:
+        ozet.append(f"🔥 Motivasyon: <code>x{kayit['motivasyon']:.2f}</code>")
+
+    mesaj = f"✅ <b>{html.escape(tk)}</b> güncel bağlam ayarları:\n" + ("\n".join(ozet) if ozet else "• Tüm özel ayarlar temizlendi.")
+    if hatalar:
+        mesaj += f"\n\n⚠️ Hatalı format: {', '.join(hatalar)}"
+    await u.message.reply_text(mesaj, parse_mode="HTML")
+
+
+async def mesaj_yakala(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    if not u.message or not u.message.text:
+        return
+    txt = u.message.text.strip()
+    if "-" in txt:
+        await takim_bul_ve_analiz_et(u, txt)
+        return
+    await u.message.reply_text(
+        "👋 <b>Avrupa Maç Analiz Botu</b>\n"
+        "Aşağıdaki menüden lig veya yaklaşan maç seçebilir, ya da doğrudan <code>Takım1 - Takım2</code> yazabilirsin:",
+        parse_mode="HTML",
+        reply_markup=menu(),
+    )
+
+
+async def btn(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    global MACLAR, FIKSTUR, TAKIM_HAVUZU, PUAN_DURUMU
+    q = u.callback_query
+    await q.answer()
+    v = q.data
+    if v == "MENU":
+        await guvenli_duzenle(q, "Analiz etmek istediğin ligi veya bölümü seç:", reply_markup=menu())
+    elif v.startswith("FIK|"):
+        sayfa = int(v.split("|")[1])
+        if not FIKSTUR:
+            await guvenli_duzenle(q, "📅 Şu an yaklaşan maç görünmüyor. Alttan verileri güncellemeyi deneyebilirsin.", reply_markup=menu())
+        else:
+            await guvenli_duzenle(q, f"📅 <b>Yaklaşan Avrupa & Lig Maçları ({len(FIKSTUR)} Maç)</b>\nAnalizini görmek istediğin maça dokun:", parse_mode="HTML", reply_markup=fikstur_kb(sayfa))
+    elif v.startswith("LFIK|"):
+        kod = v.split("|")[1]
+        lig = LIGLER[kod]["ad"]
+        await guvenli_duzenle(q, f"{LIGLER[kod]['bayrak']} <b>{lig} — Yaklaşan Maçlar</b>", parse_mode="HTML", reply_markup=fikstur_kb(0, lig))
+    elif v.startswith("MAC|"):
+        mac_id = v.split("|", 1)[1]
+        m = next((x for x in FIKSTUR if x.get("id") == mac_id), None)
+        if m:
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("⬅️ Yaklaşan Maçlar", callback_data="FIK|0")],
+                [InlineKeyboardButton("🏠 Ana Menü", callback_data="MENU")],
+            ])
+            await guvenli_duzenle(q, analiz(m["lig"], m["ev"], m["dep"]), parse_mode="HTML", reply_markup=kb)
+        else:
+            await guvenli_duzenle(q, "⚠️ Bu maç fikstürde güncellendi. Güncel listeden tekrar seçebilirsin:", reply_markup=fikstur_kb(0))
+    elif v == "GUNCELLE":
+        await guvenli_duzenle(q, "⏳ 17 Avrupa ligi, puan durumları ve takımlar güncelleniyor (5-8 sn)...")
+        MACLAR, FIKSTUR, TAKIM_HAVUZU, PUAN_DURUMU = await asyncio.to_thread(veri_cek)
+        saat = simdi_tr().strftime("%H:%M:%S")
+        toplam_tk = sum(len(takimlar(x["ad"])) for x in LIGLER.values())
+        await guvenli_duzenle(q, f"✅ Güncellendi ({saat})!\n• {toplam_tk} Avrupa takımı\n• {len(MACLAR)} oynanmış maç\n• {len(FIKSTUR)} yaklaşan maç", reply_markup=menu())
+    elif v.startswith("LIG|"):
+        kod = v.split("|")[1]
+        lig = LIGLER[kod]["ad"]
+        t_list = takimlar(lig)
+        await guvenli_duzenle(q, f"{LIGLER[kod]['bayrak']} <b>{lig}</b> ({len(t_list)} takım) — Ev Sahibi seç:", parse_mode="HTML", reply_markup=takim_kb(kod, "EV"))
+    elif v.startswith("EV|"):
+        _, kod, ev_s = v.split("|")
+        ev_idx = int(ev_s)
+        lig = LIGLER[kod]["ad"]
+        t_list = takimlar(lig)
+        if 0 <= ev_idx < len(t_list):
+            await guvenli_duzenle(q, f"🏠 Ev: <b>{html.escape(t_list[ev_idx])}</b>\n✈️ Deplasman seç:", parse_mode="HTML", reply_markup=takim_kb(kod, "DEP", ev_idx))
+    elif v.startswith("DEP|"):
+        _, kod, ev_s, dep_s = v.split("|")
+        ev_idx, dep_idx = int(ev_s), int(dep_s)
+        lig = LIGLER[kod]["ad"]
+        t_list = takimlar(lig)
+        if 0 <= ev_idx < len(t_list) and 0 <= dep_idx < len(t_list):
+            await guvenli_duzenle(q, analiz(lig, t_list[ev_idx], t_list[dep_idx]), parse_mode="HTML", reply_markup=menu())
+
+
+if __name__ == "__main__":
+    threading.Thread(target=web_sunucu_baslat, daemon=True).start()
+    if not TOKEN:
+        print("HATA: BOT_TOKEN tanimli degil!", flush=True)
+        time.sleep(60)
+        raise SystemExit(1)
+    print("Tum Avrupa ligleri, puan durumlari ve baglam verileri yukleniyor...", flush=True)
+    BAGLAM_VERISI = baglam_yukle()
+    MACLAR, FIKSTUR, TAKIM_HAVUZU, PUAN_DURUMU = yukle()
+    if not MACLAR:
+        MACLAR, FIKSTUR, TAKIM_HAVUZU, PUAN_DURUMU = veri_cek()
+    print(f"Hazir: {len(MACLAR)} gecmis mac, {len(FIKSTUR)} yaklasan mac. Bot aktif!", flush=True)
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start_cmd))
+    app.add_handler(CommandHandler("analiz", analiz_cmd))
+    app.add_handler(CommandHandler("ayar", ayar_cmd))
+    app.add_handler(CallbackQueryHandler(btn))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, mesaj_yakala))
+    app.run_polling(drop_pending_updates=True)
+    
